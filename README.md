@@ -149,15 +149,20 @@ sobre métricas que el agente APM ya reporta:
    total. Capta degradación con cualquier volumen de tráfico.
 3. **Latencia p95 alta** — el p95 de la duración de las transacciones web supera
    el umbral (por defecto 2s). Detecta lentitud aunque los status sean 200.
+4. **Latencia p99 alta** — el p99 supera `p99_threshold_seconds` (por defecto 5s):
+   la cola de peores requests.
 
-Aplicarlas (una policy por servicio, pasando su `app_name`):
+Cada condición lleva una `description` con la acción a seguir.
+
+
+Aplicarlas (una policy por ambiente, variable `environment`, default `prod`):
 
 ```bash
 cd alerts
 export TF_VAR_account_id=1234567
 export TF_VAR_api_key=NRAK-xxxx        # User API key, NO la license key
 terraform init
-terraform apply -var 'app_name=assets'
+terraform apply -var 'environment=prod'   # y otra corrida con environment=dev
 ```
 
 Los umbrales son variables (`fivexx_threshold`, `error_rate_threshold_pct`), así

@@ -2,8 +2,8 @@
 # Alertas de New Relic como código (Terraform)
 #############################################################################
 # Define una policy con 3 condiciones de alerta sobre las métricas que el
-# agente Java APM ya reporta automáticamente. Es config compartida: se puede
-# aplicar por servicio pasando distinto `app_name`.
+# agente Java APM ya reporta automáticamente. Una policy por ambiente: las condiciones
+# usan FACET appName sobre todas las apps "<servicio> (<env>)" (incluye language-worker).
 #
 # Requisitos:
 #   - Terraform >= 1.5
@@ -14,7 +14,7 @@
 # Uso:
 #   cd alerts
 #   terraform init
-#   terraform apply -var 'app_name=assets'
+#   terraform apply -var 'environment=prod'   # una policy por ambiente (dev | prod)
 #############################################################################
 
 terraform {
@@ -54,9 +54,10 @@ variable "region" {
   default     = "US"
 }
 
-variable "app_name" {
-  description = "Nombre del servicio tal como aparece en APM (NEW_RELIC_APP_NAME)."
+variable "environment" {
+  description = "Ambiente a monitorear (sufijo del appName, NR_ENV): prod o dev."
   type        = string
+  default     = "prod"
 }
 
 variable "fivexx_threshold" {
@@ -71,6 +72,12 @@ variable "error_rate_threshold_pct" {
   default     = 5
 }
 
+variable "p99_threshold_seconds" {
+  description = "Segundos de latencia p99 por encima de los cuales se dispara la alerta."
+  type        = number
+  default     = 5
+}
+
 variable "notification_emails" {
   description = "Emails que reciben las notificaciones de alerta."
   type        = list(string)
@@ -81,8 +88,13 @@ variable "notification_emails" {
 # Policy
 #############################################################################
 
+locals {
+  # Todas las apps del ambiente: "<servicio> (<env>)", incluye language-worker.
+  app_filter = "appName LIKE '%(${var.environment})'"
+}
+
 resource "newrelic_alert_policy" "service" {
-  name                = "${var.app_name} - alertas"
+  name                = "snippet-searcher (${var.environment}) - alertas"
   incident_preference = "PER_CONDITION" # un incidente por condición disparada
 }
 
@@ -92,17 +104,19 @@ resource "newrelic_alert_policy" "service" {
 #############################################################################
 
 resource "newrelic_nrql_alert_condition" "http_5xx_count" {
-  account_id = var.account_id
-  policy_id  = newrelic_alert_policy.service.id
-  name       = "Exceso de respuestas 5xx"
-  type       = "static"
-  enabled    = true
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Exceso de respuestas 5xx"
+  type        = "static"
+  enabled     = true
+  description = "Mas de X respuestas 5xx en 5 min en algun servicio del ambiente. Accion: abrir APM > servicio afectado (el FACET indica cual) > Errors, mirar el stack trace y los logs del contenedor (docker service logs snippet-searcher_<servicio>); correlacionar con el X-Request-ID de nginx; si coincide con un deploy, evaluar rollback."
 
   nrql {
     query = <<-NRQL
       SELECT count(*) FROM Transaction
-      WHERE appName = '${var.app_name}'
+      WHERE ${local.app_filter}
         AND httpResponseCode LIKE '5%'
+      FACET appName
     NRQL
   }
 
@@ -126,16 +140,18 @@ resource "newrelic_nrql_alert_condition" "http_5xx_count" {
 #############################################################################
 
 resource "newrelic_nrql_alert_condition" "error_rate" {
-  account_id = var.account_id
-  policy_id  = newrelic_alert_policy.service.id
-  name       = "Error rate alto"
-  type       = "static"
-  enabled    = true
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Error rate alto"
+  type        = "static"
+  enabled     = true
+  description = "Mas de N% de transacciones con error en 5 min. Accion: APM > servicio (ver FACET) > Errors inbox para ver la excepcion dominante; revisar dependencias (DB, Redis, Assets/Azure, Auth0) y logs recientes; si es por un deploy, hacer rollback."
 
   nrql {
     query = <<-NRQL
       SELECT percentage(count(*), WHERE error IS true) FROM Transaction
-      WHERE appName = '${var.app_name}'
+      WHERE ${local.app_filter}
+      FACET appName
     NRQL
   }
 
@@ -158,17 +174,19 @@ resource "newrelic_nrql_alert_condition" "error_rate" {
 #############################################################################
 
 resource "newrelic_nrql_alert_condition" "latency_p95" {
-  account_id = var.account_id
-  policy_id  = newrelic_alert_policy.service.id
-  name       = "Latencia p95 alta"
-  type       = "static"
-  enabled    = true
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Latencia p95 alta"
+  type        = "static"
+  enabled     = true
+  description = "p95 de latencia web mayor a 2 s durante 5 min. Accion: APM > servicio (ver FACET) > Transactions, ordenar por tiempo y revisar en la traza si el tiempo esta en DB o en llamadas externas; revisar heap/GC en el dashboard (pagina JVM) y escalar o reiniciar el servicio si hay presion de memoria."
 
   nrql {
     query = <<-NRQL
       SELECT percentile(duration, 95) FROM Transaction
-      WHERE appName = '${var.app_name}'
+      WHERE ${local.app_filter}
         AND transactionType = 'Web'
+      FACET appName
     NRQL
   }
 
@@ -176,6 +194,40 @@ resource "newrelic_nrql_alert_condition" "latency_p95" {
   critical {
     operator              = "above"
     threshold             = 2
+    threshold_duration    = 300
+    threshold_occurrences = "all"
+  }
+
+  aggregation_window = 60
+  aggregation_method = "event_flow"
+  aggregation_delay  = 120
+}
+
+#############################################################################
+# Alerta 4 — Latencia p99 alta (cola de la distribucion)
+# El p95 puede verse sano mientras el 1% mas lento de las requests sufre.
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "latency_p99" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Latencia p99 alta"
+  type        = "static"
+  enabled     = true
+  description = "p99 de latencia web mayor a 5 s durante 5 min (peores requests). Accion: APM > servicio (ver FACET) > Transactions > Slowest traces para ubicar la transaccion lenta; revisar timeouts de llamadas externas (Assets/Language/Permissions) y consultas SQL lentas; si afecta al worker o a Redis, revisar la pagina Worker del dashboard."
+
+  nrql {
+    query = <<-NRQL
+      SELECT percentile(duration, 99) FROM Transaction
+      WHERE ${local.app_filter}
+        AND transactionType = 'Web'
+      FACET appName
+    NRQL
+  }
+
+  critical {
+    operator              = "above"
+    threshold             = var.p99_threshold_seconds
     threshold_duration    = 300
     threshold_occurrences = "all"
   }
@@ -194,7 +246,7 @@ resource "newrelic_nrql_alert_condition" "latency_p95" {
 resource "newrelic_notification_destination" "email" {
   count      = length(var.notification_emails) > 0 ? 1 : 0
   account_id = var.account_id
-  name       = "${var.app_name} - email"
+  name       = "snippet-searcher (${var.environment}) - email"
   type       = "EMAIL"
 
   property {
@@ -206,21 +258,21 @@ resource "newrelic_notification_destination" "email" {
 resource "newrelic_notification_channel" "email" {
   count          = length(var.notification_emails) > 0 ? 1 : 0
   account_id     = var.account_id
-  name           = "${var.app_name} - email channel"
+  name           = "snippet-searcher (${var.environment}) - email channel"
   type           = "EMAIL"
   destination_id = newrelic_notification_destination.email[0].id
   product        = "IINT"
 
   property {
     key   = "subject"
-    value = "Alerta New Relic: ${var.app_name}"
+    value = "Alerta New Relic (${var.environment}): {{issueTitle}}"
   }
 }
 
 resource "newrelic_workflow" "email" {
   count                 = length(var.notification_emails) > 0 ? 1 : 0
   account_id            = var.account_id
-  name                  = "${var.app_name} - workflow"
+  name                  = "snippet-searcher (${var.environment}) - workflow"
   muting_rules_handling = "NOTIFY_ALL_ISSUES"
 
   issues_filter {
