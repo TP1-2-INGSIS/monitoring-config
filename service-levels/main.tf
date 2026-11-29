@@ -72,7 +72,8 @@ data "newrelic_entity" "snippet_service" {
 # SLO de disponibilidad
 #############################################################################
 # Atributo de status HTTP: el agente Java actual (>= 8.0) lo reporta como
-# `http.statusCode` en Transaction (antes de 8.0 era `httpResponseCode`).
+# `http.statusCode` (entero) en Transaction; los anteriores como `httpResponseCode`
+# (string). La expresion cubre ambos; confirmar cual tiene la cuenta.
 # Se define por eventos malos (5xx) en vez de "buenos = no 5xx": es
 # equivalente (bueno = valido - malo) y no pierde las transacciones sin status.
 
@@ -91,7 +92,7 @@ resource "newrelic_service_level" "availability" {
 
     bad_events {
       from  = "Transaction"
-      where = "${local.valid_where} AND http.statusCode LIKE '5%'"
+      where = "${local.valid_where} AND (http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)"
     }
   }
 

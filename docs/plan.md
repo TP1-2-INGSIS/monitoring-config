@@ -163,9 +163,9 @@ Bajo, y sobre todo en infra (Dockerfile + compose), no en código:
 - Aplicar todo en una cuenta real de New Relic (`alerts/`, `dashboards/`,
   `service-levels/`, `synthetics/`, un workspace por ambiente). Terraform no
   estaba instalado: **ningún módulo se corrió con `terraform validate`/`plan`**.
-- Confirmar contra datos reales los nombres de atributos: `http.statusCode`
-  (service levels; las alertas de 5xx y el widget de status siguen con
-  `httpResponseCode`), `memoryUsedBytes`/`memoryTotalBytes`/`diskUsedPercent`
+- Confirmar contra datos reales los nombres de atributos: los filtros de 5xx
+  usan `(http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)` (cubre ambos; confirmar cuál tiene la cuenta),
+  `memoryUsedBytes`/`memoryTotalBytes`/`diskUsedPercent`
   (SystemSample/StorageSample), `name` y `memoryUsageBytes` (ContainerSample),
   métricas JVM/GC/Redis/External y atributos de `Span`.
 - Crear la aplicación M2M de Auth0 para el monitor CRUD y cargar las

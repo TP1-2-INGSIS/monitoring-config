@@ -152,7 +152,7 @@ resource "newrelic_nrql_alert_condition" "http_5xx_count" {
     query = <<-NRQL
       SELECT count(*) FROM Transaction
       WHERE ${local.app_filter}
-        AND httpResponseCode LIKE '5%'
+        AND (http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)
       FACET appName
     NRQL
   }

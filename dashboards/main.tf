@@ -212,7 +212,7 @@ resource "newrelic_one_dashboard" "snippet_searcher" {
     }
 
     widget_pie {
-      title  = "HTTP status codes"
+      title  = "HTTP status codes (http.statusCode)"
       row    = 9
       column = 9
       width  = 4
@@ -220,7 +220,20 @@ resource "newrelic_one_dashboard" "snippet_searcher" {
 
       nrql_query {
         account_id = var.account_id
-        query      = "SELECT count(*) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET httpResponseCode"
+        query      = "SELECT count(*) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET http.statusCode"
+      }
+    }
+
+    widget_pie {
+      title  = "HTTP status codes (httpResponseCode, agentes < 8)"
+      row    = 12
+      column = 9
+      width  = 4
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT count(*) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' AND httpResponseCode IS NOT NULL FACET httpResponseCode"
       }
     }
   }

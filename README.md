@@ -204,7 +204,7 @@ tiene que haber reportado al menos una vez):
 
 | Resource | SLI | Objetivo |
 |----------|-----|----------|
-| `newrelic_service_level.availability` | válidas = `Transaction` web; malas = `http.statusCode LIKE '5%'` | 99 % en 7 días móviles |
+| `newrelic_service_level.availability` | válidas = `Transaction` web; malas = `(http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)` | 99 % en 7 días móviles |
 | `newrelic_service_level.latency` | válidas = `Transaction` web; buenas = `duration < 1` (s) | 95 % en 7 días móviles |
 
 Variables: `account_id` (obligatoria), `api_key` (obligatoria, sensible),
@@ -221,10 +221,11 @@ terraform workspace new dev
 terraform apply -var 'environment=dev'
 ```
 
-> El atributo de status HTTP del agente Java actual (>= 8.0) es
-> `http.statusCode` (antes `httpResponseCode`). Confirmar en la cuenta con
-> `SELECT http.statusCode FROM Transaction LIMIT 5`. Ojo: las alertas 1 y el widget
-> de status del dashboard todavía usan `httpResponseCode`.
+> El status HTTP es `http.statusCode` (entero) en el agente Java >= 8.0 y
+> `httpResponseCode` (string) en los anteriores. Todos los filtros de 5xx (este
+> módulo, la alerta 1 y el dashboard) usan `(http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)`, que cubre ambos;
+> confirmar cuál tiene realmente la cuenta con
+> `SELECT http.statusCode, httpResponseCode FROM Transaction LIMIT 5`.
 
 ## Synthetics
 
@@ -379,7 +380,7 @@ Mandar al menos 2 requests y esperar 2–3 minutos: el servicio aparece en
 
 | # | Condición | Query NRQL | Umbral |
 |---|-----------|------------|--------|
-| 1 | Exceso de 5xx | `SELECT count(*) FROM Transaction WHERE appName = 'assets' AND httpResponseCode LIKE '5%'` | `above 5` por 5 min |
+| 1 | Exceso de 5xx | `SELECT count(*) FROM Transaction WHERE appName = 'assets' AND (http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)` | `above 5` por 5 min |
 | 2 | Error rate alto | `SELECT percentage(count(*), WHERE error IS true) FROM Transaction WHERE appName = 'assets'` | `above 5` (%) por 5 min |
 | 3 | Latencia p95 alta | `SELECT percentile(duration, 95) FROM Transaction WHERE appName = 'assets' AND transactionType = 'Web'` | `above 2` (s) por 5 min |
 | 4 | Servicio caído | `SELECT count(*) FROM Transaction WHERE appName = 'assets'` | ver abajo |
@@ -414,7 +415,7 @@ Esperado: los 12 devuelven `500` con un spike de latencia. En New Relic:
 
 - *APM → servicio → Summary / Errors*: sube el tiempo de respuesta y el error rate.
 - *Query your data*:
-  `SELECT count(*) FROM Transaction WHERE appName = 'assets' AND httpResponseCode LIKE '5%' SINCE 30 minutes ago TIMESERIES`
+  `SELECT count(*) FROM Transaction WHERE appName = 'assets' AND (http.statusCode >= 500 OR numeric(httpResponseCode) >= 500) SINCE 30 minutes ago TIMESERIES`
 - *Alerts → Issues & activity*: aparece el incidente de la alerta 1 (y la 3 si
   el p95 supera 2 s).
 
