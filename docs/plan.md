@@ -137,3 +137,29 @@ Bajo, y sobre todo en infra (Dockerfile + compose), no en código:
 > Pendiente de confirmar en los PDFs de la consigna: si piden el **agente APM** o
 > instrumentación vía **OpenTelemetry**, y si esperan dashboards/alertas
 > concretos. Eso afina qué se deja en `Monitoring/`.
+
+## Estado actual (qué existe y qué falta)
+
+**Hecho**
+- Imagen base con el agente Java (`Dockerfile`, `newrelic.yml`), usada por
+  Snippets, Language, Permissions y Assets; CD a GHCR.
+- Nombres por servicio y ambiente: `NEW_RELIC_APP_NAME="<servicio> (<NR_ENV>)"` y
+  `NEW_RELIC_LABELS` en `snippet-searcher-infra/docker-stack.yml` (dev y prod
+  comparten cuenta). `language-worker` tiene nombre propio.
+- Alertas como código (`alerts/`, Terraform) y dashboard como código
+  (`dashboards/`, Terraform + `snippet-searcher.json` importable). Ver README.
+- Request id: nginx genera/propaga `X-Request-ID` (ver README de infra).
+
+**Pendiente / sin verificar**
+- Definir `NR_ENV` en el `.env` de cada VM (dev=`dev`, prod=`prod`) y redeployar;
+  sin eso todo se etiqueta `prod`.
+- Dashboard y alertas **no aplicados ni probados contra una cuenta real**;
+  `terraform validate` no se corrió (Terraform no estaba instalado). Los nombres
+  de métricas JVM/GC/Redis/External y atributos de `Span` hay que confirmarlos
+  con datos reales.
+- Las alertas de `alerts/` siguen por `appName` exacto: crear una policy por
+  servicio y ambiente con el nuevo nombre.
+- El worker de `language` no genera Transactions (hilo propio sin `@Trace`):
+  instrumentarlo en el repo `Language` si se quiere ver su procesamiento en APM.
+- Los servicios deben leer/propagar `X-Request-ID` (cambio en `Snippets`, en
+  curso en otro branch).

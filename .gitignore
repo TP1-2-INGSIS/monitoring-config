@@ -11,6 +11,8 @@ newrelic_agent.log
 # Terraform (alertas): estado y secretos nunca al repo.
 alerts/.terraform/
 alerts/.terraform.lock.hcl
+dashboards/.terraform/
+dashboards/.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 terraform.tfvars
