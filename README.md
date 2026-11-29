@@ -32,6 +32,7 @@ de los servicios (`Assets`, `Snippets`, `Language`, `Permissions`) la
 | `.env.example`  | Plantilla de las variables de entorno (la license key es secreta).  |
 | `.github/workflows/cd.yml` | CD: publica la imagen base a GHCR.                       |
 | `alerts/`       | Alertas de New Relic como código (Terraform).                       |
+| `dashboards/`   | Dashboard de New Relic como código (Terraform) + JSON importable.   |
 | `docs/plan.md`  | Decisión de arquitectura (por qué New Relic y no Grafana).          |
 
 ## Cómo funciona
@@ -50,8 +51,9 @@ entorno, que siempre gana sobre el `newrelic.yml`:
 | Variable                 | Qué es                                            | Dónde se setea              |
 |--------------------------|---------------------------------------------------|-----------------------------|
 | `NEW_RELIC_LICENSE_KEY`  | Secreto de la cuenta New Relic                    | Runtime / secret de CI      |
-| `NEW_RELIC_APP_NAME`     | Nombre del servicio en la UI (distinto por micro) | Dockerfile/compose del micro|
-| `NEW_RELIC_ENVIRONMENT`  | `production` / `staging` / ...                    | Runtime (opcional)          |
+| `NEW_RELIC_APP_NAME`     | Nombre del servicio en la UI (distinto por micro y ambiente) | `docker-stack.yml` de infra |
+| `NEW_RELIC_LABELS`       | `environment:<env>;service:<svc>`                 | `docker-stack.yml` de infra |
+| `NEW_RELIC_ENVIRONMENT`  | Selecciona una *sección* de `newrelic.yml` (`development`/`test`/`staging`/`production`). **No** etiqueta el ambiente; no usarlo para eso | No setear |
 
 ## Construir y publicar la imagen base
 
@@ -134,7 +136,8 @@ imagen base, no compila una app.
 > Para el piloto las alertas se crearon **a mano en la UI** (ver el
 > procedimiento de arriba). Esta sección es la alternativa como código con
 > Terraform, con las mismas queries. El HCL **no fue validado** con
-> `terraform validate`.
+> `terraform validate`. Las queries filtran por `appName` exacto: con la
+> convención nueva usar p. ej. `app_name='snippet-service (prod)'`.
 
 El TP pide **al menos 3 alertas**. Definidas con Terraform en `alerts/main.tf`,
 sobre métricas que el agente APM ya reporta:
@@ -146,19 +149,79 @@ sobre métricas que el agente APM ya reporta:
    total. Capta degradación con cualquier volumen de tráfico.
 3. **Latencia p95 alta** — el p95 de la duración de las transacciones web supera
    el umbral (por defecto 2s). Detecta lentitud aunque los status sean 200.
+4. **Latencia p99 alta** — el p99 supera `p99_threshold_seconds` (por defecto 5s):
+   la cola de peores requests.
 
-Aplicarlas (una policy por servicio, pasando su `app_name`):
+Cada condición lleva una `description` con la acción a seguir.
+
+
+Aplicarlas (una policy por ambiente, variable `environment`, default `prod`):
 
 ```bash
 cd alerts
 export TF_VAR_account_id=1234567
 export TF_VAR_api_key=NRAK-xxxx        # User API key, NO la license key
 terraform init
-terraform apply -var 'app_name=assets'
+terraform apply -var 'environment=prod'   # y otra corrida con environment=dev
 ```
 
 Los umbrales son variables (`fivexx_threshold`, `error_rate_threshold_pct`), así
 que se ajustan sin tocar el código. Ver `alerts/terraform.tfvars.example`.
+
+## Convención de nombres y ambientes
+
+Dev y prod reportan a la **misma cuenta** de New Relic. Para no mezclarlos,
+`snippet-searcher-infra/docker-stack.yml` setea en cada servicio Java:
+
+- `NEW_RELIC_APP_NAME="<servicio> (${NR_ENV})"`, p. ej. `snippet-service (prod)`,
+  `language-worker (dev)`. Servicios: `snippet-service`, `language-service`,
+  `language-worker`, `permission-service`, `assets-service`.
+- `NEW_RELIC_LABELS="environment:${NR_ENV};service:<servicio>"` (en los eventos
+  aparecen como `label.environment` / `label.service`).
+
+`NR_ENV` (`dev` o `prod`) se define en el `.env` de cada VM. El dashboard y las
+alertas filtran por el sufijo `(<env>)` del `appName`.
+
+## Dashboard (New Relic como código)
+
+`dashboards/` contiene el dashboard **"Snippet Searcher - Observabilidad"**, con
+filtro de ambiente (variable `env`: prod / dev / local / all) y 5 páginas, 31
+widgets (NRQL sobre `Transaction`, `TransactionError`, `Metric`, `Span` y `Log`):
+
+| Página | Widgets |
+|--------|---------|
+| Overview | throughput, error rate y p95 (billboards y series por servicio), tabla resumen por servicio, top errores |
+| Latency y transacciones lentas | slowest transactions por p95, duración promedio por transacción, histograma, percentiles p50/95/99, status HTTP |
+| JVM | heap usado/committed, GC por colector, CPU, heap actual |
+| Llamadas externas | tiempo y cantidad de llamadas externas por servicio, spans HTTP salientes por host, `External/*/all` |
+| Worker y Redis | throughput/duración/errores de transacciones de `language-worker`, heap, métricas Redis, logs por nivel y WARN/ERROR |
+
+Hay dos formas equivalentes (mismo contenido; si cambiás una, cambiá la otra):
+
+**A. Importar el JSON por la UI** (no requiere API key):
+1. En `dashboards/snippet-searcher.json` el account id es el placeholder
+   `1234567`. Reemplazalo por el tuyo:
+   `sed -i 's/1234567/<TU_ACCOUNT_ID>/g' dashboards/snippet-searcher.json`
+2. New Relic → *Dashboards* → *Import dashboard* → pegar el JSON → elegir la cuenta.
+
+**B. Terraform** (`newrelic_one_dashboard`), con una **User API key** (`NRAK-...`,
+no la license key) y el account id:
+```bash
+cd dashboards
+export TF_VAR_account_id=<TU_ACCOUNT_ID>
+export TF_VAR_api_key=NRAK-xxxx
+terraform init && terraform apply
+```
+(o `terraform.tfvars`, ver `terraform.tfvars.example`).
+
+Limitaciones conocidas:
+- El worker procesa streams de Redis en un hilo propio: el agente **no** crea
+  Transactions para eso salvo que se instrumente (p. ej. `@Trace(dispatcher = true)`
+  en el repo `Language`). Hasta entonces, los widgets de Transaction de la página
+  del worker salen vacíos; los de JVM, logs y Redis sí aplican.
+- Los nombres de métricas JVM/GC/Redis (`Memory/Heap/Used`, `GC/*`,
+  `Datastore/operation/Redis/*`, `External/*/all`) y los atributos de `Span` se
+  basan en la convención del agente Java y **no se verificaron contra datos reales**.
 
 ## Procedimiento: monitorear un servicio nuevo (paso a paso)
 

@@ -1,0 +1,750 @@
+{
+  "name": "Snippet Searcher - Observabilidad",
+  "description": "Snippet Searcher: throughput, errores, latencia, JVM, llamadas externas y worker. Filtro de ambiente por variable.",
+  "permissions": "PUBLIC_READ_WRITE",
+  "pages": [
+    {
+      "name": "Overview",
+      "description": null,
+      "widgets": [
+        {
+          "title": "Throughput (req/min)",
+          "layout": {
+            "column": 1,
+            "row": 1,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.billboard"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT rate(count(*), 1 minute) AS 'req/min' FROM Transaction WHERE appName LIKE '%({{env}})'"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Error rate (%)",
+          "layout": {
+            "column": 5,
+            "row": 1,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.billboard"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT percentage(count(*), WHERE error IS true) AS 'error %' FROM Transaction WHERE appName LIKE '%({{env}})'"
+              }
+            ]
+          }
+        },
+        {
+          "title": "p95 latency web (s)",
+          "layout": {
+            "column": 9,
+            "row": 1,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.billboard"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT percentile(duration, 95) AS 'p95 (s)' FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})'"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Throughput per service (req/min)",
+          "layout": {
+            "column": 1,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT rate(count(*), 1 minute) FROM Transaction WHERE appName LIKE '%({{env}})' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Error rate per service (%)",
+          "layout": {
+            "column": 7,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT percentage(count(*), WHERE error IS true) FROM Transaction WHERE appName LIKE '%({{env}})' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "p95 latency per service (s)",
+          "layout": {
+            "column": 1,
+            "row": 7,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT percentile(duration, 95) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Summary per service",
+          "layout": {
+            "column": 7,
+            "row": 7,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT count(*) AS 'Requests', percentage(count(*), WHERE error IS true) AS 'Error %', percentile(duration, 95) AS 'p95 (s)', average(duration) AS 'Avg (s)' FROM Transaction WHERE appName LIKE '%({{env}})' FACET appName LIMIT 20"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Top errors",
+          "layout": {
+            "column": 1,
+            "row": 10,
+            "width": 12,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT count(*) FROM TransactionError WHERE appName LIKE '%({{env}})' FACET appName, error.message LIMIT 20"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Latency y transacciones lentas",
+      "description": null,
+      "widgets": [
+        {
+          "title": "Slowest transactions (by p95)",
+          "layout": {
+            "column": 1,
+            "row": 1,
+            "width": 12,
+            "height": 5
+          },
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT percentile(duration, 95) AS 'p95 (s)', average(duration) AS 'Avg (s)', max(duration) AS 'Max (s)', count(*) AS 'Calls' FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET appName, name LIMIT 20"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Avg duration by transaction (s)",
+          "layout": {
+            "column": 1,
+            "row": 6,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.bar"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(duration) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET name LIMIT 10"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Web duration distribution",
+          "layout": {
+            "column": 7,
+            "row": 6,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.histogram"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT histogram(duration, 5, 20) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})'"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Latency percentiles per service (s)",
+          "layout": {
+            "column": 1,
+            "row": 9,
+            "width": 8,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT percentile(duration, 50, 95, 99) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "HTTP status codes",
+          "layout": {
+            "column": 9,
+            "row": 9,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.pie"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT count(*) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET httpResponseCode"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "JVM",
+      "description": null,
+      "widgets": [
+        {
+          "title": "Heap used (MB)",
+          "layout": {
+            "column": 1,
+            "row": 1,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(newrelic.timeslice.value) FROM Metric WHERE appName LIKE '%({{env}})' AND metricTimesliceName = 'Memory/Heap/Used' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Heap committed (MB)",
+          "layout": {
+            "column": 7,
+            "row": 1,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(newrelic.timeslice.value) FROM Metric WHERE appName LIKE '%({{env}})' AND metricTimesliceName = 'Memory/Heap/Committed' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "GC time by collector",
+          "layout": {
+            "column": 1,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(newrelic.timeslice.value) FROM Metric WHERE appName LIKE '%({{env}})' AND metricTimesliceName LIKE 'GC/%' FACET appName, metricTimesliceName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "CPU utilization (user)",
+          "layout": {
+            "column": 7,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(newrelic.timeslice.value) FROM Metric WHERE appName LIKE '%({{env}})' AND metricTimesliceName = 'CPU/User/Utilization' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Heap used now (MB)",
+          "layout": {
+            "column": 1,
+            "row": 7,
+            "width": 12,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT latest(newrelic.timeslice.value) FROM Metric WHERE appName LIKE '%({{env}})' AND metricTimesliceName = 'Memory/Heap/Used' FACET appName"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Llamadas externas",
+      "description": null,
+      "widgets": [
+        {
+          "title": "Avg external time per request (s)",
+          "layout": {
+            "column": 1,
+            "row": 1,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(externalDuration) FROM Transaction WHERE externalCallCount > 0 AND appName LIKE '%({{env}})' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "External calls by service",
+          "layout": {
+            "column": 7,
+            "row": 1,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.bar"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT sum(externalCallCount) FROM Transaction WHERE appName LIKE '%({{env}})' FACET appName"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Outgoing HTTP calls (spans)",
+          "layout": {
+            "column": 1,
+            "row": 4,
+            "width": 12,
+            "height": 4
+          },
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT count(*) AS 'Calls', average(duration.ms) AS 'Avg (ms)' FROM Span WHERE entity.name LIKE '%({{env}})' AND span.kind = 'client' AND category = 'http' FACET entity.name, peer.hostname LIMIT 30"
+              }
+            ]
+          }
+        },
+        {
+          "title": "External time by host (Metric)",
+          "layout": {
+            "column": 1,
+            "row": 8,
+            "width": 12,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(newrelic.timeslice.value) FROM Metric WHERE appName LIKE '%({{env}})' AND metricTimesliceName LIKE 'External/%/all' FACET appName, metricTimesliceName TIMESERIES AUTO"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Worker y Redis",
+      "description": null,
+      "widgets": [
+        {
+          "title": "Nota",
+          "layout": {
+            "column": 1,
+            "row": 1,
+            "width": 12,
+            "height": 2
+          },
+          "visualization": {
+            "id": "viz.markdown"
+          },
+          "rawConfiguration": {
+            "text": "El worker consume streams de Redis en un hilo propio. El agente solo genera Transactions si ese procesamiento esta instrumentado (por ejemplo con @Trace(dispatcher = true)); si los widgets de Transaction salen vacios, usar los de JVM, Logs y Redis de esta pagina."
+          }
+        },
+        {
+          "title": "Worker throughput (tasks/min)",
+          "layout": {
+            "column": 1,
+            "row": 3,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT rate(count(*), 1 minute) FROM Transaction WHERE appName LIKE 'language-worker%' AND appName LIKE '%({{env}})' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Worker processing time (s)",
+          "layout": {
+            "column": 7,
+            "row": 3,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(duration), percentile(duration, 95) FROM Transaction WHERE appName LIKE 'language-worker%' AND appName LIKE '%({{env}})' TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Worker transactions",
+          "layout": {
+            "column": 1,
+            "row": 6,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT count(*) AS 'Count', average(duration) AS 'Avg (s)', percentage(count(*), WHERE error IS true) AS 'Error %' FROM Transaction WHERE appName LIKE 'language-worker%' AND appName LIKE '%({{env}})' FACET name LIMIT 20"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Worker errors",
+          "layout": {
+            "column": 7,
+            "row": 6,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT count(*) FROM TransactionError WHERE appName LIKE 'language-worker%' AND appName LIKE '%({{env}})' FACET error.message LIMIT 20"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Worker heap used (MB)",
+          "layout": {
+            "column": 1,
+            "row": 9,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(newrelic.timeslice.value) FROM Metric WHERE appName LIKE 'language-worker%' AND appName LIKE '%({{env}})' AND metricTimesliceName = 'Memory/Heap/Used' FACET appName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Redis operations (Metric)",
+          "layout": {
+            "column": 7,
+            "row": 9,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(newrelic.timeslice.value) FROM Metric WHERE appName LIKE 'language-worker%' AND appName LIKE '%({{env}})' AND metricTimesliceName LIKE 'Datastore/operation/Redis/%' FACET metricTimesliceName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Worker logs by level",
+          "layout": {
+            "column": 1,
+            "row": 12,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT count(*) FROM Log WHERE entity.name LIKE 'language-worker%' AND entity.name LIKE '%({{env}})' FACET level TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Worker WARN/ERROR logs",
+          "layout": {
+            "column": 7,
+            "row": 12,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT timestamp, level, message FROM Log WHERE entity.name LIKE 'language-worker%' AND entity.name LIKE '%({{env}})' AND level IN ('WARN', 'ERROR') LIMIT 20"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variables": [
+    {
+      "name": "env",
+      "items": [
+        {
+          "title": "prod",
+          "value": "prod"
+        },
+        {
+          "title": "dev",
+          "value": "dev"
+        },
+        {
+          "title": "local",
+          "value": "local"
+        },
+        {
+          "title": "all",
+          "value": "%"
+        }
+      ],
+      "defaultValues": [
+        {
+          "value": {
+            "string": "prod"
+          }
+        }
+      ],
+      "nrqlQuery": null,
+      "options": {
+        "ignoreTimeRange": false
+      },
+      "title": "Environment",
+      "type": "ENUM",
+      "isMultiSelection": false,
+      "replacementStrategy": "STRING"
+    }
+  ]
+}
