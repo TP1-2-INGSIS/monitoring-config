@@ -467,6 +467,127 @@ resource "newrelic_one_dashboard" "snippet_searcher" {
     }
   }
 
+  page {
+    name = "Saturación"
+
+    widget_billboard {
+      title  = "Redis memory used (ratio)"
+      row    = 1
+      column = 1
+      width  = 4
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT latest(memoryUsedRatio) AS 'used / maxmemory' FROM RedisSaturation WHERE appName LIKE '%({{env}})'"
+      }
+    }
+
+    widget_line {
+      title  = "Redis memory used vs max (MB)"
+      row    = 1
+      column = 5
+      width  = 8
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT average(usedMemoryBytes) / 1000000 AS 'used MB', average(maxMemoryBytes) / 1000000 AS 'max MB' FROM RedisSaturation WHERE appName LIKE '%({{env}})' TIMESERIES AUTO"
+      }
+    }
+
+    widget_line {
+      title  = "Redis memory ratio (0..1)"
+      row    = 4
+      column = 1
+      width  = 6
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT max(memoryUsedRatio) FROM RedisSaturation WHERE appName LIKE '%({{env}})' TIMESERIES AUTO"
+      }
+    }
+
+    widget_line {
+      title  = "Redis stream length"
+      row    = 4
+      column = 7
+      width  = 6
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT max(tasksStreamLength) AS 'tasks', max(resultsStreamLength) AS 'results' FROM RedisSaturation WHERE appName LIKE '%({{env}})' TIMESERIES AUTO"
+      }
+    }
+
+    widget_line {
+      title  = "Redis pending (sin ACK)"
+      row    = 7
+      column = 1
+      width  = 12
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT max(tasksPending) AS 'tasks (language-workers)', max(resultsPending) AS 'results (snippet-service)' FROM RedisSaturation WHERE appName LIKE '%({{env}})' TIMESERIES AUTO"
+      }
+    }
+
+    widget_line {
+      title  = "Host CPU (%)"
+      row    = 10
+      column = 1
+      width  = 4
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT average(cpuPercent) FROM SystemSample WHERE environment LIKE '{{env}}' FACET displayName TIMESERIES AUTO"
+      }
+    }
+
+    widget_line {
+      title  = "Host memory used (%)"
+      row    = 10
+      column = 5
+      width  = 4
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT average(memoryUsedBytes) / average(memoryTotalBytes) * 100 AS 'memory %' FROM SystemSample WHERE environment LIKE '{{env}}' FACET displayName TIMESERIES AUTO"
+      }
+    }
+
+    widget_line {
+      title  = "Host disk used (%)"
+      row    = 10
+      column = 9
+      width  = 4
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT max(diskUsedPercent) FROM StorageSample WHERE environment LIKE '{{env}}' FACET displayName, mountPoint TIMESERIES AUTO"
+      }
+    }
+
+    widget_line {
+      title  = "Container memory by container (MB)"
+      row    = 13
+      column = 1
+      width  = 12
+      height = 3
+
+      nrql_query {
+        account_id = var.account_id
+        query      = "SELECT average(memoryUsageBytes) / 1000000 AS 'MB' FROM ContainerSample WHERE environment LIKE '{{env}}' FACET name TIMESERIES AUTO"
+      }
+    }
+  }
+
   # Filtro de ambiente: reemplaza {{env}} en `appName LIKE '%({{env}})'`.
   variable {
     name                 = "env"

@@ -8,12 +8,18 @@ newrelic-java.zip
 newrelic/
 newrelic_agent.log
 
-# Terraform (alertas): estado y secretos nunca al repo.
-alerts/.terraform/
-alerts/.terraform.lock.hcl
-dashboards/.terraform/
-dashboards/.terraform.lock.hcl
+# Terraform (alerts/, dashboards/, service-levels/, synthetics/): estado y
+# secretos nunca al repo. El state es local y por workspace
+# (terraform.tfstate.d/<env>/), asi que tambien se ignora.
+**/.terraform/
 *.tfstate
 *.tfstate.*
-terraform.tfvars
-!terraform.tfvars.example
+**/terraform.tfstate.d/
+crash.log
+crash.*.log
+# Variables con secretos (terraform.tfvars, prod.tfvars, *.auto.tfvars, ...).
+*.tfvars
+*.tfvars.json
+# Los *.tfvars.example NO terminan en .tfvars, asi que se versionan solos.
+# .terraform.lock.hcl SI se versiona (fija las versiones del provider): el
+# primer `terraform init` de cada modulo lo genera y conviene commitearlo.

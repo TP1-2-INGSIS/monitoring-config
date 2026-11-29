@@ -1,0 +1,21 @@
+# Copia a terraform.tfvars (gitignorado) y completa. Un archivo por ambiente
+# (p. ej. prod.tfvars / dev.tfvars, tambien gitignorados: ver .gitignore).
+# Los secretos tambien se pueden pasar por entorno:
+#   export TF_VAR_api_key=NRAK-xxxxxxxx
+#   export TF_VAR_auth0_client_secret=xxxxxxxx
+account_id = 1234567
+api_key    = "NRAK-xxxxxxxxxxxxxxxxxxxx" # User API key, NO la license key
+region     = "US"
+
+environment = "prod"                       # prod | dev
+base_url    = "https://snippets.example.com" # la API se consulta en <base_url>/api
+
+# Aplicacion Machine-to-Machine de Auth0 autorizada sobre la API de snippets.
+auth0_domain        = "mi-tenant.us.auth0.com"
+auth0_audience      = "https://snippet-searcher/api" # = AUTH0_AUDIENCE de snippet-service
+auth0_client_id     = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+auth0_client_secret = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+locations   = ["SA_EAST_1"]     # sin prefijo AWS_
+ping_period = "EVERY_5_MINUTES"
+crud_period = "EVERY_6_HOURS"   # los scripts consumen el presupuesto mensual de checks

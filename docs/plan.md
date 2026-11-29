@@ -146,20 +146,27 @@ Bajo, y sobre todo en infra (Dockerfile + compose), no en código:
 - Nombres por servicio y ambiente: `NEW_RELIC_APP_NAME="<servicio> (<NR_ENV>)"` y
   `NEW_RELIC_LABELS` en `snippet-searcher-infra/docker-stack.yml` (dev y prod
   comparten cuenta). `language-worker` tiene nombre propio.
-- Alertas como código (`alerts/`, Terraform) y dashboard como código
-  (`dashboards/`, Terraform + `snippet-searcher.json` importable). Ver README.
-- Request id: nginx genera/propaga `X-Request-ID` (ver README de infra).
+- `NR_ENV` definido en el `.env` de ambas VMs (dev=`dev`, prod=`prod`).
+- Transacciones del worker de Language (`@Trace(dispatcher = true)`).
+- Request id: nginx genera/propaga `X-Request-ID` y Snippets lo propaga a los servicios
+  downstream (ver README de infra).
+- Alertas como código (`alerts/`, una policy por ambiente): 5xx, error rate,
+  p95/p99, y (este PR) memoria de Redis, tareas pendientes, CPU/memoria/disco de
+  host y fallas de Synthetics.
+- Dashboard como código (`dashboards/`, Terraform + `snippet-searcher.json`),
+  con la nueva página "Saturación".
+- Este PR agrega además: logs con contexto (MDC `requestId` como atributo de
+  log), `service-levels/` (SLO de disponibilidad 99 % y latencia 95 %, 7 días) y
+  `synthetics/` (ping + flujo CRUD con Auth0 M2M).
 
 **Pendiente / sin verificar**
-- Definir `NR_ENV` en el `.env` de cada VM (dev=`dev`, prod=`prod`) y redeployar;
-  sin eso todo se etiqueta `prod`.
-- Dashboard y alertas **no aplicados ni probados contra una cuenta real**;
-  `terraform validate` no se corrió (Terraform no estaba instalado). Los nombres
-  de métricas JVM/GC/Redis/External y atributos de `Span` hay que confirmarlos
-  con datos reales.
-- Las alertas de `alerts/` siguen por `appName` exacto: crear una policy por
-  servicio y ambiente con el nuevo nombre.
-- El worker de `language` no genera Transactions (hilo propio sin `@Trace`):
-  instrumentarlo en el repo `Language` si se quiere ver su procesamiento en APM.
-- Los servicios deben leer/propagar `X-Request-ID` (cambio en `Snippets`, en
-  curso en otro branch).
+- Aplicar todo en una cuenta real de New Relic (`alerts/`, `dashboards/`,
+  `service-levels/`, `synthetics/`, un workspace por ambiente). Terraform no
+  estaba instalado: **ningún módulo se corrió con `terraform validate`/`plan`**.
+- Confirmar contra datos reales los nombres de atributos: `http.statusCode`
+  (service levels; las alertas de 5xx y el widget de status siguen con
+  `httpResponseCode`), `memoryUsedBytes`/`memoryTotalBytes`/`diskUsedPercent`
+  (SystemSample/StorageSample), `name` y `memoryUsageBytes` (ContainerSample),
+  métricas JVM/GC/Redis/External y atributos de `Span`.
+- Crear la aplicación M2M de Auth0 para el monitor CRUD y cargar las
+  credenciales en `synthetics/`.
