@@ -33,6 +33,8 @@ de los servicios (`Assets`, `Snippets`, `Language`, `Permissions`) la
 | `.github/workflows/cd.yml` | CD: publica la imagen base a GHCR.                       |
 | `alerts/`       | Alertas de New Relic como código (Terraform).                       |
 | `dashboards/`   | Dashboard de New Relic como código (Terraform) + JSON importable.   |
+| `service-levels/` | SLOs de disponibilidad y latencia de la API (Terraform).          |
+| `synthetics/`   | Monitores sintéticos: ping y flujo CRUD con Auth0 (Terraform).      |
 | `docs/plan.md`  | Decisión de arquitectura (por qué New Relic y no Grafana).          |
 
 ## Cómo funciona
@@ -54,6 +56,14 @@ entorno, que siempre gana sobre el `newrelic.yml`:
 | `NEW_RELIC_APP_NAME`     | Nombre del servicio en la UI (distinto por micro y ambiente) | `docker-stack.yml` de infra |
 | `NEW_RELIC_LABELS`       | `environment:<env>;service:<svc>`                 | `docker-stack.yml` de infra |
 | `NEW_RELIC_ENVIRONMENT`  | Selecciona una *sección* de `newrelic.yml` (`development`/`test`/`staging`/`production`). **No** etiqueta el ambiente; no usarlo para eso | No setear |
+
+## Logs con contexto (request id)
+
+`newrelic.yml` activa `application_logging.forwarding.context_data.enabled`: las
+claves del MDC de SLF4J/Logback (p. ej. `requestId`, que Snippets pone con el
+`X-Request-ID` de nginx) viajan como atributos de cada `Log` en New Relic. Así
+se filtra `SELECT * FROM Log WHERE requestId = '<id>'`. Hay que redeployar las
+imágenes para que tomen el cambio.
 
 ## Construir y publicar la imagen base
 
@@ -131,42 +141,134 @@ el mismo patrón que el CD de `Assets`:
 No hay pasos de Gradle/`bootJar` como en Assets: este repo solo construye la
 imagen base, no compila una app.
 
-## Alertas (New Relic como código, opcional)
+## Alertas (New Relic como código)
 
-> Para el piloto las alertas se crearon **a mano en la UI** (ver el
-> procedimiento de arriba). Esta sección es la alternativa como código con
-> Terraform, con las mismas queries. El HCL **no fue validado** con
-> `terraform validate`. Las queries filtran por `appName` exacto: con la
-> convención nueva usar p. ej. `app_name='snippet-service (prod)'`.
+Definidas con Terraform en `alerts/main.tf`: **una policy por ambiente**
+(`snippet-searcher (<env>) - alertas`) con estas condiciones. Todas filtran por
+ambiente (`appName LIKE '%(<env>)'` para APM/Redis, `environment = '<env>'` para
+hosts, `monitorName LIKE 'snippet-searcher (<env>) -%'` para Synthetics).
 
-El TP pide **al menos 3 alertas**. Definidas con Terraform en `alerts/main.tf`,
-sobre métricas que el agente APM ya reporta:
+| # | Condición | Fuente | Umbral (variable, default) |
+|---|-----------|--------|----------------------------|
+| 1 | Exceso de respuestas 5xx | `Transaction` | `fivexx_threshold` = 5 en 5 min |
+| 2 | Error rate alto | `Transaction` | `error_rate_threshold_pct` = 5 % en 5 min |
+| 3 | Latencia p95 alta | `Transaction` | 2 s en 5 min |
+| 4 | Latencia p99 alta | `Transaction` | `p99_threshold_seconds` = 5 s en 5 min |
+| 5 | Redis: memoria alta | `RedisSaturation.memoryUsedRatio` | `redis_memory_ratio_threshold` = 0.8 en 5 min |
+| 6 | Redis: tareas pendientes | `RedisSaturation.tasksPending` | `tasks_pending_threshold` = 100 en 10 min |
+| 7 | Host: CPU alta | `SystemSample.cpuPercent` | `host_cpu_threshold_pct` = 85 en 10 min |
+| 8 | Host: memoria alta | `SystemSample` (usada / total) | `host_memory_threshold_pct` = 90 en 10 min |
+| 9 | Host: disco alto | `StorageSample.diskUsedPercent` | `disk_threshold_pct` = 85 en 10 min |
+| 10 | Synthetics: chequeo fallido | `SyntheticCheck`, `result = 'FAILED'` | cualquier falla en 15 min |
 
-1. **Exceso de respuestas 5xx** — conteo absoluto de transacciones con status
-   `5xx`. Se dispara al superar `fivexx_threshold` (la "X", por defecto 5) en 5
-   minutos.
-2. **Error rate (%) alto** — proporción de transacciones con error sobre el
-   total. Capta degradación con cualquier volumen de tráfico.
-3. **Latencia p95 alta** — el p95 de la duración de las transacciones web supera
-   el umbral (por defecto 2s). Detecta lentitud aunque los status sean 200.
-4. **Latencia p99 alta** — el p99 supera `p99_threshold_seconds` (por defecto 5s):
-   la cola de peores requests.
+Cada condición lleva una `description` con la acción a seguir. Las condiciones
+5 y 6 usan el evento custom `RedisSaturation` (lo publica `snippet-service` cada
+30 s); 7–9 requieren el agente de infraestructura en cada VM con los atributos
+custom `environment` y `project: snippet-searcher`; 10 requiere aplicar
+`synthetics/`.
 
-Cada condición lleva una `description` con la acción a seguir.
-
-
-Aplicarlas (una policy por ambiente, variable `environment`, default `prod`):
+Aplicar (**un workspace por ambiente**, ver el aviso de abajo):
 
 ```bash
 cd alerts
 export TF_VAR_account_id=1234567
 export TF_VAR_api_key=NRAK-xxxx        # User API key, NO la license key
 terraform init
-terraform apply -var 'environment=prod'   # y otra corrida con environment=dev
+
+terraform workspace new prod           # la primera vez; después: terraform workspace select prod
+terraform apply -var 'environment=prod'
+
+terraform workspace new dev
+terraform apply -var 'environment=dev'
 ```
 
-Los umbrales son variables (`fivexx_threshold`, `error_rate_threshold_pct`), así
-que se ajustan sin tocar el código. Ver `alerts/terraform.tfvars.example`.
+Los umbrales son variables y se ajustan sin tocar el código (ver
+`alerts/terraform.tfvars.example`). Para recibir mails: `notification_emails`.
+
+> **Aviso: un state local por módulo.** Cada carpeta (`alerts/`, `dashboards/`,
+> `service-levels/`, `synthetics/`) guarda **un único** state local. Si aplicás
+> `environment=prod` y después `environment=dev` en la misma carpeta y el mismo
+> workspace, Terraform ve que `dev` es un cambio sobre los mismos recursos y
+> **destruye/reemplaza los de prod**. Usá siempre `terraform workspace new <env>`
+> / `terraform workspace select <env>` antes de cada `apply` (el state de cada
+> workspace queda en `terraform.tfstate.d/<env>/`, gitignorado). Antes de aplicar,
+> confirmá con `terraform workspace show` y revisá el `plan`. Como el state es
+> local, **quien aplica guarda el state**: si otra persona aplica con otra copia
+> del repo, no ve lo ya creado y duplica recursos.
+
+## Service levels (SLOs)
+
+`service-levels/` crea dos *service levels* sobre la APM `snippet-service (<env>)`
+(la entidad se busca con un data source `newrelic_entity`, así que el servicio
+tiene que haber reportado al menos una vez):
+
+| Resource | SLI | Objetivo |
+|----------|-----|----------|
+| `newrelic_service_level.availability` | válidas = `Transaction` web; malas = `(http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)` | 99 % en 7 días móviles |
+| `newrelic_service_level.latency` | válidas = `Transaction` web; buenas = `duration < 1` (s) | 95 % en 7 días móviles |
+
+Variables: `account_id` (obligatoria), `api_key` (obligatoria, sensible),
+`region` (`US`), `environment` (`prod`).
+
+```bash
+cd service-levels
+export TF_VAR_account_id=1234567
+export TF_VAR_api_key=NRAK-xxxx
+terraform init
+terraform workspace new prod           # la primera vez; después: terraform workspace select prod
+terraform apply -var 'environment=prod'
+terraform workspace new dev
+terraform apply -var 'environment=dev'
+```
+
+> El status HTTP es `http.statusCode` (entero) en el agente Java >= 8.0 y
+> `httpResponseCode` (string) en los anteriores. Todos los filtros de 5xx (este
+> módulo, la alerta 1 y el dashboard) usan `(http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)`, que cubre ambos;
+> confirmar cuál tiene realmente la cuenta con
+> `SELECT http.statusCode, httpResponseCode FROM Transaction LIMIT 5`.
+
+## Synthetics
+
+`synthetics/` crea, por ambiente:
+
+| Resource | Qué hace |
+|----------|----------|
+| `newrelic_synthetics_monitor.ping` | monitor SIMPLE `snippet-searcher (<env>) - ping`: GET a `base_url` |
+| `newrelic_synthetics_secure_credential.auth0_client_id` / `.auth0_client_secret` | claves `SNIPPET_SEARCHER_<ENV>_AUTH0_CLIENT_ID` / `_SECRET` (el script las lee con `$secure`) |
+| `newrelic_synthetics_script_monitor.crud` | monitor SCRIPT_API (`NODE_API` 22.20.0) `snippet-searcher (<env>) - crud`, script en `synthetics/crud.js` |
+
+El script CRUD pide un token a `https://<auth0_domain>/oauth/token`
+(`client_credentials` + `audience`) y llama a la API como un cliente
+machine-to-machine: `POST <base_url>/api/snippets` (espera **201**, body
+`{name, description, language: "printscript", version: "1.1", content: "println(1);"}`),
+`GET /api/snippets/{id}` (**200**), `DELETE /api/snippets/{id}` (**204**). Cada
+paso hace `assert` con un mensaje claro y el DELETE se intenta siempre.
+
+Requisitos en Auth0: una aplicación **Machine to Machine** autorizada sobre la API
+cuyo identifier es `AUTH0_AUDIENCE`. `snippet-service` valida firma, issuer y
+audience y usa el `sub` (`<client_id>@clients`) como id de usuario; no pide
+scopes ni claims extra. El usuario máquina es dueño de sus snippets, así que el
+chequeo no toca datos de personas.
+
+Variables: `account_id`, `api_key` (sensible), `base_url`, `auth0_domain`,
+`auth0_audience`, `auth0_client_id`, `auth0_client_secret` (sensible) son
+obligatorias; `region` (`US`), `environment` (`prod`), `locations`
+(`["SA_EAST_1"]`, sin prefijo `AWS_`), `ping_period` (`EVERY_5_MINUTES`),
+`crud_period` (`EVERY_6_HOURS`) son opcionales. Los chequeos con script cuentan
+contra el presupuesto mensual de checks de Synthetics de la cuenta; los ping son
+más baratos, por eso el CRUD va espaciado.
+
+```bash
+cd synthetics
+cp terraform.tfvars.example prod.tfvars   # completar (gitignorado); idem dev.tfvars
+export TF_VAR_api_key=NRAK-xxxx
+export TF_VAR_auth0_client_secret=xxxx
+terraform init
+terraform workspace new prod              # la primera vez; después: terraform workspace select prod
+terraform apply -var-file=prod.tfvars -var 'environment=prod'
+terraform workspace new dev
+terraform apply -var-file=dev.tfvars -var 'environment=dev'
+```
 
 ## Convención de nombres y ambientes
 
@@ -185,8 +287,9 @@ alertas filtran por el sufijo `(<env>)` del `appName`.
 ## Dashboard (New Relic como código)
 
 `dashboards/` contiene el dashboard **"Snippet Searcher - Observabilidad"**, con
-filtro de ambiente (variable `env`: prod / dev / local / all) y 5 páginas, 31
-widgets (NRQL sobre `Transaction`, `TransactionError`, `Metric`, `Span` y `Log`):
+filtro de ambiente (variable `env`: prod / dev / local / all) y 6 páginas, 40
+widgets (NRQL sobre `Transaction`, `TransactionError`, `Metric`, `Span`, `Log`,
+`RedisSaturation`, `SystemSample`, `StorageSample` y `ContainerSample`):
 
 | Página | Widgets |
 |--------|---------|
@@ -195,6 +298,7 @@ widgets (NRQL sobre `Transaction`, `TransactionError`, `Metric`, `Span` y `Log`)
 | JVM | heap usado/committed, GC por colector, CPU, heap actual |
 | Llamadas externas | tiempo y cantidad de llamadas externas por servicio, spans HTTP salientes por host, `External/*/all` |
 | Worker y Redis | throughput/duración/errores de transacciones de `language-worker`, heap, métricas Redis, logs por nivel y WARN/ERROR |
+| Saturación | memoria de Redis (ratio y usado vs max), largo de los streams y pendientes (`RedisSaturation`), CPU / memoria / disco del host (`SystemSample`, `StorageSample`), memoria por contenedor (`ContainerSample`) |
 
 Hay dos formas equivalentes (mismo contenido; si cambiás una, cambiá la otra):
 
@@ -212,7 +316,9 @@ export TF_VAR_account_id=<TU_ACCOUNT_ID>
 export TF_VAR_api_key=NRAK-xxxx
 terraform init && terraform apply
 ```
-(o `terraform.tfvars`, ver `terraform.tfvars.example`).
+(o `terraform.tfvars`, ver `terraform.tfvars.example`). El dashboard es **uno solo**
+para todos los ambientes (filtra con la variable `env`), así que no hace falta un
+workspace por ambiente.
 
 Limitaciones conocidas:
 - El worker procesa streams de Redis en un hilo propio: el agente **no** crea
@@ -274,7 +380,7 @@ Mandar al menos 2 requests y esperar 2–3 minutos: el servicio aparece en
 
 | # | Condición | Query NRQL | Umbral |
 |---|-----------|------------|--------|
-| 1 | Exceso de 5xx | `SELECT count(*) FROM Transaction WHERE appName = 'assets' AND httpResponseCode LIKE '5%'` | `above 5` por 5 min |
+| 1 | Exceso de 5xx | `SELECT count(*) FROM Transaction WHERE appName = 'assets' AND (http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)` | `above 5` por 5 min |
 | 2 | Error rate alto | `SELECT percentage(count(*), WHERE error IS true) FROM Transaction WHERE appName = 'assets'` | `above 5` (%) por 5 min |
 | 3 | Latencia p95 alta | `SELECT percentile(duration, 95) FROM Transaction WHERE appName = 'assets' AND transactionType = 'Web'` | `above 2` (s) por 5 min |
 | 4 | Servicio caído | `SELECT count(*) FROM Transaction WHERE appName = 'assets'` | ver abajo |
@@ -309,7 +415,7 @@ Esperado: los 12 devuelven `500` con un spike de latencia. En New Relic:
 
 - *APM → servicio → Summary / Errors*: sube el tiempo de respuesta y el error rate.
 - *Query your data*:
-  `SELECT count(*) FROM Transaction WHERE appName = 'assets' AND httpResponseCode LIKE '5%' SINCE 30 minutes ago TIMESERIES`
+  `SELECT count(*) FROM Transaction WHERE appName = 'assets' AND (http.statusCode >= 500 OR numeric(httpResponseCode) >= 500) SINCE 30 minutes ago TIMESERIES`
 - *Alerts → Issues & activity*: aparece el incidente de la alerta 1 (y la 3 si
   el p95 supera 2 s).
 

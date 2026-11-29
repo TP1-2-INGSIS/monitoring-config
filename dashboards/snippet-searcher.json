@@ -1,6 +1,6 @@
 {
   "name": "Snippet Searcher - Observabilidad",
-  "description": "Snippet Searcher: throughput, errores, latencia, JVM, llamadas externas y worker. Filtro de ambiente por variable.",
+  "description": "Snippet Searcher: throughput, errores, latencia, JVM, llamadas externas, worker y saturacion (Redis, hosts, contenedores). Filtro de ambiente por variable.",
   "permissions": "PUBLIC_READ_WRITE",
   "pages": [
     {
@@ -278,7 +278,7 @@
           }
         },
         {
-          "title": "HTTP status codes",
+          "title": "HTTP status codes (http.statusCode)",
           "layout": {
             "column": 9,
             "row": 9,
@@ -294,7 +294,29 @@
                 "accountIds": [
                   1234567
                 ],
-                "query": "SELECT count(*) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET httpResponseCode"
+                "query": "SELECT count(*) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' FACET http.statusCode"
+              }
+            ]
+          }
+        },
+        {
+          "title": "HTTP status codes (httpResponseCode, agentes < 8)",
+          "layout": {
+            "column": 9,
+            "row": 12,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.pie"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT count(*) FROM Transaction WHERE transactionType = 'Web' AND appName LIKE '%({{env}})' AND httpResponseCode IS NOT NULL FACET httpResponseCode"
               }
             ]
           }
@@ -702,6 +724,210 @@
                   1234567
                 ],
                 "query": "SELECT timestamp, level, message FROM Log WHERE entity.name LIKE 'language-worker%' AND entity.name LIKE '%({{env}})' AND level IN ('WARN', 'ERROR') LIMIT 20"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Saturación",
+      "description": null,
+      "widgets": [
+        {
+          "title": "Redis memory used (ratio)",
+          "layout": {
+            "column": 1,
+            "row": 1,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.billboard"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT latest(memoryUsedRatio) AS 'used / maxmemory' FROM RedisSaturation WHERE appName LIKE '%({{env}})'"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Redis memory used vs max (MB)",
+          "layout": {
+            "column": 5,
+            "row": 1,
+            "width": 8,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(usedMemoryBytes) / 1000000 AS 'used MB', average(maxMemoryBytes) / 1000000 AS 'max MB' FROM RedisSaturation WHERE appName LIKE '%({{env}})' TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Redis memory ratio (0..1)",
+          "layout": {
+            "column": 1,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT max(memoryUsedRatio) FROM RedisSaturation WHERE appName LIKE '%({{env}})' TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Redis stream length",
+          "layout": {
+            "column": 7,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT max(tasksStreamLength) AS 'tasks', max(resultsStreamLength) AS 'results' FROM RedisSaturation WHERE appName LIKE '%({{env}})' TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Redis pending (sin ACK)",
+          "layout": {
+            "column": 1,
+            "row": 7,
+            "width": 12,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT max(tasksPending) AS 'tasks (language-workers)', max(resultsPending) AS 'results (snippet-service)' FROM RedisSaturation WHERE appName LIKE '%({{env}})' TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Host CPU (%)",
+          "layout": {
+            "column": 1,
+            "row": 10,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(cpuPercent) FROM SystemSample WHERE environment LIKE '{{env}}' FACET displayName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Host memory used (%)",
+          "layout": {
+            "column": 5,
+            "row": 10,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(memoryUsedBytes) / average(memoryTotalBytes) * 100 AS 'memory %' FROM SystemSample WHERE environment LIKE '{{env}}' FACET displayName TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Host disk used (%)",
+          "layout": {
+            "column": 9,
+            "row": 10,
+            "width": 4,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT max(diskUsedPercent) FROM StorageSample WHERE environment LIKE '{{env}}' FACET displayName, mountPoint TIMESERIES AUTO"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Container memory by container (MB)",
+          "layout": {
+            "column": 1,
+            "row": 13,
+            "width": 12,
+            "height": 3
+          },
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "SELECT average(memoryUsageBytes) / 1000000 AS 'MB' FROM ContainerSample WHERE environment LIKE '{{env}}' FACET name TIMESERIES AUTO"
               }
             ]
           }

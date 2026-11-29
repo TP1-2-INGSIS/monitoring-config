@@ -37,6 +37,11 @@ common: &default_settings
     forwarding:
       enabled: true
       max_samples_stored: 10000
+      # Reenvía el MDC de SLF4J/Logback como atributos del log (p. ej. requestId,
+      # que Snippets pone en el MDC) para filtrar logs por request id en New Relic.
+      # Sin include/exclude se envían todas las claves del MDC.
+      context_data:
+        enabled: true
     metrics:
       enabled: true
     local_decorating:

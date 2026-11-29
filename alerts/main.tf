@@ -1,8 +1,8 @@
 #############################################################################
 # Alertas de New Relic como código (Terraform)
 #############################################################################
-# Define una policy con 3 condiciones de alerta sobre las métricas que el
-# agente Java APM ya reporta automáticamente. Una policy por ambiente: las condiciones
+# Define una policy con condiciones de alerta sobre APM (agente Java), el evento
+# custom RedisSaturation, los samples del agente de infraestructura y Synthetics. Una policy por ambiente: las condiciones
 # usan FACET appName sobre todas las apps "<servicio> (<env>)" (incluye language-worker).
 #
 # Requisitos:
@@ -84,6 +84,36 @@ variable "notification_emails" {
   default     = []
 }
 
+variable "redis_memory_ratio_threshold" {
+  description = "Fraccion (0..1) de memoria usada de Redis (RedisSaturation.memoryUsedRatio) por encima de la cual se alerta (5 min)."
+  type        = number
+  default     = 0.8
+}
+
+variable "tasks_pending_threshold" {
+  description = "Mensajes pendientes (sin ACK) en el grupo language-workers (tasksPending) por encima de los cuales se alerta (10 min)."
+  type        = number
+  default     = 100
+}
+
+variable "host_cpu_threshold_pct" {
+  description = "CPU del host (%) por encima de la cual se alerta (10 min)."
+  type        = number
+  default     = 85
+}
+
+variable "host_memory_threshold_pct" {
+  description = "Memoria usada del host (%) por encima de la cual se alerta (10 min)."
+  type        = number
+  default     = 90
+}
+
+variable "disk_threshold_pct" {
+  description = "Disco usado (%) por encima del cual se alerta (10 min)."
+  type        = number
+  default     = 85
+}
+
 #############################################################################
 # Policy
 #############################################################################
@@ -91,6 +121,13 @@ variable "notification_emails" {
 locals {
   # Todas las apps del ambiente: "<servicio> (<env>)", incluye language-worker.
   app_filter = "appName LIKE '%(${var.environment})'"
+
+  # Hosts del ambiente: el agente de infraestructura de cada VM agrega los
+  # atributos custom environment/project a todos sus samples.
+  host_filter = "environment = '${var.environment}' AND project = 'snippet-searcher'"
+
+  # Monitores de Synthetics del ambiente (ver synthetics/): "snippet-searcher (<env>) - ping|crud".
+  synthetics_filter = "monitorName LIKE 'snippet-searcher (${var.environment}) -%'"
 }
 
 resource "newrelic_alert_policy" "service" {
@@ -115,7 +152,7 @@ resource "newrelic_nrql_alert_condition" "http_5xx_count" {
     query = <<-NRQL
       SELECT count(*) FROM Transaction
       WHERE ${local.app_filter}
-        AND httpResponseCode LIKE '5%'
+        AND (http.statusCode >= 500 OR numeric(httpResponseCode) >= 500)
       FACET appName
     NRQL
   }
@@ -235,6 +272,209 @@ resource "newrelic_nrql_alert_condition" "latency_p99" {
   aggregation_window = 60
   aggregation_method = "event_flow"
   aggregation_delay  = 120
+}
+
+#############################################################################
+# Alerta 5 — Redis cerca del limite de memoria (maxmemory = 200 MB)
+# Evento custom RedisSaturation (snippet-service, cada 30 s). memoryUsedRatio
+# no existe si maxmemory es 0 (ilimitado): en ese caso no hay senal ni alerta.
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "redis_memory" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Redis: memoria alta"
+  type        = "static"
+  enabled     = true
+  description = "Redis usa mas del umbral de su maxmemory (por defecto 80%) durante 5 min. Con politica noeviction Redis rechaza escrituras (las tareas/resultados de los streams dejan de publicarse). Accion: revisar en el dashboard (pagina Saturacion) el largo de los streams tasks/results; si crecen, el worker no consume: revisar language-worker; si es un pico legitimo, subir maxmemory o recortar los streams (XTRIM)."
+
+  nrql {
+    query = <<-NRQL
+      SELECT max(memoryUsedRatio) FROM RedisSaturation
+      WHERE ${local.app_filter}
+      FACET appName
+    NRQL
+  }
+
+  critical {
+    operator              = "above"
+    threshold             = var.redis_memory_ratio_threshold
+    threshold_duration    = 300
+    threshold_occurrences = "all"
+  }
+
+  aggregation_window = 60
+  aggregation_method = "event_flow"
+  aggregation_delay  = 120
+}
+
+#############################################################################
+# Alerta 6 — Cola de tareas sin procesar (tasksPending sostenido)
+# Mensajes entregados al grupo language-workers y sin ACK: el worker no da
+# abasto o esta caido.
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "tasks_pending" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Redis: tareas pendientes sostenidas"
+  type        = "static"
+  enabled     = true
+  description = "tasksPending (grupo language-workers) por encima del umbral durante 10 min: el worker no procesa al ritmo en que llegan las tareas de lint/format/test. Accion: revisar language-worker (pagina Worker y Redis del dashboard: throughput, errores, logs ERROR); verificar que el contenedor esta vivo (docker service ps snippet-searcher_language-worker); escalar replicas si es carga."
+
+  nrql {
+    query = <<-NRQL
+      SELECT max(tasksPending) FROM RedisSaturation
+      WHERE ${local.app_filter}
+      FACET appName
+    NRQL
+  }
+
+  critical {
+    operator              = "above"
+    threshold             = var.tasks_pending_threshold
+    threshold_duration    = 600
+    threshold_occurrences = "all"
+  }
+
+  aggregation_window = 60
+  aggregation_method = "event_flow"
+  aggregation_delay  = 120
+}
+
+#############################################################################
+# Alerta 7 — CPU del host alta (SystemSample)
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "host_cpu" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Host: CPU alta"
+  type        = "static"
+  enabled     = true
+  description = "CPU de la VM por encima del umbral durante 10 min. Accion: en el dashboard (pagina Saturacion) y con 'docker stats' en la VM identificar el contenedor que consume; si es carga sostenida, escalar la VM o las replicas; si es un loop o fuga, reiniciar el servicio."
+
+  nrql {
+    query = <<-NRQL
+      SELECT average(cpuPercent) FROM SystemSample
+      WHERE ${local.host_filter}
+      FACET displayName
+    NRQL
+  }
+
+  critical {
+    operator              = "above"
+    threshold             = var.host_cpu_threshold_pct
+    threshold_duration    = 600
+    threshold_occurrences = "all"
+  }
+
+  aggregation_window = 60
+  aggregation_method = "event_flow"
+  aggregation_delay  = 120
+}
+
+#############################################################################
+# Alerta 8 — Memoria del host alta (SystemSample)
+# No se usa memoryUsedPercent (no es un campo garantizado de SystemSample):
+# se calcula usado/total con memoryUsedBytes y memoryTotalBytes.
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "host_memory" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Host: memoria alta"
+  type        = "static"
+  enabled     = true
+  description = "Memoria usada de la VM por encima del umbral durante 10 min (riesgo de OOM-kill de contenedores). Accion: ver memoria por contenedor en el dashboard (pagina Saturacion); reiniciar o limitar el contenedor que crece; considerar una VM mas grande."
+
+  nrql {
+    query = <<-NRQL
+      SELECT average(memoryUsedBytes) / average(memoryTotalBytes) * 100 FROM SystemSample
+      WHERE ${local.host_filter}
+      FACET displayName
+    NRQL
+  }
+
+  critical {
+    operator              = "above"
+    threshold             = var.host_memory_threshold_pct
+    threshold_duration    = 600
+    threshold_occurrences = "all"
+  }
+
+  aggregation_window = 60
+  aggregation_method = "event_flow"
+  aggregation_delay  = 120
+}
+
+#############################################################################
+# Alerta 9 — Disco del host casi lleno (StorageSample)
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "host_disk" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Host: disco alto"
+  type        = "static"
+  enabled     = true
+  description = "Disco de la VM usado por encima del umbral durante 10 min. Accion: en la VM correr 'docker system df' y 'df -h'; limpiar imagenes y volumenes sin uso (docker system prune) y revisar el crecimiento de logs y de los volumenes de Postgres/Azurite."
+
+  nrql {
+    query = <<-NRQL
+      SELECT max(diskUsedPercent) FROM StorageSample
+      WHERE ${local.host_filter}
+      FACET displayName, mountPoint
+    NRQL
+  }
+
+  critical {
+    operator              = "above"
+    threshold             = var.disk_threshold_pct
+    threshold_duration    = 600
+    threshold_occurrences = "all"
+  }
+
+  aggregation_window = 60
+  aggregation_method = "event_flow"
+  aggregation_delay  = 120
+}
+
+#############################################################################
+# Alerta 10 — Synthetics: algun chequeo fallo
+# Los monitores (ping cada 5 min, CRUD cada 6 h) generan pocos eventos, asi
+# que se usa una ventana grande con cadence y se rellenan con 0 las ventanas
+# sin datos; una sola falla en 15 min abre el incidente.
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "synthetics_failures" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Synthetics: chequeo fallido"
+  type        = "static"
+  enabled     = true
+  description = "Un monitor de Synthetics del ambiente fallo (el FACET indica cual: ping = el sitio no responde; crud = el flujo crear/leer/borrar snippet con Auth0 fallo). Accion: abrir Synthetics > monitor > resultado fallido (mensaje del assert y request id); si es ping, revisar nginx/VM/certificado; si es crud, revisar Auth0, snippet-service y sus dependencias (Language, Permissions, Assets)."
+
+  nrql {
+    query = <<-NRQL
+      SELECT count(*) FROM SyntheticCheck
+      WHERE ${local.synthetics_filter}
+        AND result = 'FAILED'
+      FACET monitorName
+    NRQL
+  }
+
+  critical {
+    operator              = "above"
+    threshold             = 0
+    threshold_duration    = 900
+    threshold_occurrences = "at_least_once"
+  }
+
+  aggregation_window = 900
+  aggregation_method = "cadence"
+  fill_option        = "static"
+  fill_value         = 0
 }
 
 #############################################################################

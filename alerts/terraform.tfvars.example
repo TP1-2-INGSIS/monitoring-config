@@ -12,3 +12,10 @@ p99_threshold_seconds    = 5
 fivexx_threshold         = 5     # la "X": 5xx por encima de esto dispara la alerta
 error_rate_threshold_pct = 5
 notification_emails      = ["equipo@example.com"]
+
+# Saturacion e infraestructura (todos opcionales; estos son los defaults)
+redis_memory_ratio_threshold = 0.8   # fraccion 0..1 de maxmemory, 5 min
+tasks_pending_threshold      = 100   # tasksPending sostenido 10 min
+host_cpu_threshold_pct       = 85    # 10 min
+host_memory_threshold_pct    = 90    # 10 min
+disk_threshold_pct           = 85    # 10 min
