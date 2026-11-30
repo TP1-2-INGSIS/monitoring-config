@@ -13,8 +13,8 @@
 
 # -----------------------------------------------------------------------------
 # Stage 1 — descargar y desempacar el agente oficial de New Relic.
-# Se aísla en su propio stage para no dejar curl/unzip ni el zip en la imagen
-# final, y para que la descarga quede cacheada como capa aparte.
+# Se aísla en su propio stage para no dejar unzip ni el zip en la imagen
+# final (curl sí queda, ver stage 2), y para que la descarga quede cacheada como capa aparte.
 # -----------------------------------------------------------------------------
 FROM eclipse-temurin:21-jdk AS newrelic-agent
 
@@ -38,6 +38,15 @@ RUN apt-get update \
 # baseline compartido; cualquier override se hace por variable de entorno.
 # -----------------------------------------------------------------------------
 FROM eclipse-temurin:21-jre AS base
+
+# curl en la imagen final: los healthchecks de Docker Swarm de los servicios derivados
+# corren `curl -fsS http://localhost:8080/actuator/health/liveness` DENTRO del contenedor
+# (snippet-searcher-infra/docker-stack.yml). Sin curl el healthcheck falla siempre, Swarm
+# marca la tarea unhealthy y revierte o reinicia el servicio. Se instala explícito porque la
+# imagen upstream no garantiza traerlo; si ya lo trae, apt no hace nada (o solo lo actualiza).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
 
 # Directorio donde vive el agente dentro de todas las imágenes derivadas.
 ENV NEW_RELIC_HOME=/opt/newrelic

@@ -47,6 +47,13 @@ instrumentado **sin cambiar su código ni su `ENTRYPOINT`**:
    esa variable al arrancar y carga el agente automáticamente, sea cual sea el
    comando con el que se inicie el servicio.
 
+Además trae `curl` (instalado explícito, sin paquetes recomendados): los
+healthchecks de Docker Swarm de `snippet-searcher-infra` ejecutan
+`curl -fsS http://localhost:8080/actuator/health/liveness` dentro de cada
+servicio derivado. Los servicios lo toman cuando se reconstruyen sobre
+`:latest` (su próximo build), así que esta imagen se publica antes de activar
+esos healthchecks.
+
 La config que **varía por servicio o es secreta** se pasa por variable de
 entorno, que siempre gana sobre el `newrelic.yml`:
 
