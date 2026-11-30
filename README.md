@@ -240,9 +240,17 @@ terraform apply -var 'environment=dev'
 
 | Resource | Qué hace |
 |----------|----------|
-| `newrelic_synthetics_monitor.ping` | monitor SIMPLE `snippet-searcher (<env>) - ping`: GET a `base_url` |
+| `newrelic_synthetics_monitor.ping` | monitor SIMPLE `snippet-searcher (<env>) - ping`: GET a `<base_url>/api/actuator/health/readiness` |
 | `newrelic_synthetics_secure_credential.auth0_client_id` / `.auth0_client_secret` | claves `SNIPPET_SEARCHER_<ENV>_AUTH0_CLIENT_ID` / `_SECRET` (el script las lee con `$secure`) |
 | `newrelic_synthetics_script_monitor.crud` | monitor SCRIPT_API (`NODE_API` 22.20.0) `snippet-searcher (<env>) - crud`, script en `synthetics/crud.js` |
+
+El ping consulta la readiness de `snippet-service` a través de nginx: falla si el
+sitio no responde (DNS, TLS, proxy) o si `snippet-service` no puede atender
+(su base o Redis caídos: Actuator responde 503). No mira la UI ni los servicios
+internos (la readiness no incluye dependencias HTTP, para no propagar fallas);
+eso lo cubre el CRUD. Requiere imágenes de `snippet-service` con Actuator
+(`/actuator/health/readiness`): aplicar este cambio después de desplegarlas en
+el ambiente, o el ping fallará y disparará la alerta 10.
 
 El script CRUD pide un token a `https://<auth0_domain>/oauth/token`
 (`client_credentials` + `audience`) y llama a la API como un cliente

@@ -2,7 +2,8 @@
 # Synthetics de New Relic como codigo (Terraform)
 #############################################################################
 # Dos monitores por ambiente:
-#   - snippet-searcher (<env>) - ping : SIMPLE, GET a base_url (el sitio responde).
+#   - snippet-searcher (<env>) - ping : SIMPLE, GET a base_url/api/actuator/health/readiness
+#       (nginx + snippet-service listo: su base y Redis; 503 si no lo esta).
 #   - snippet-searcher (<env>) - crud : SCRIPT_API, flujo real contra la API
 #       (token Auth0 client_credentials -> crear -> leer -> borrar un snippet).
 #
@@ -112,11 +113,15 @@ locals {
 # Ping
 #############################################################################
 
+# Readiness de snippet-service a traves de nginx: cubre DNS, TLS, proxy y que la API pueda
+# atender (su base y Redis). Actuator responde 200 solo con status UP (503 si no), asi que
+# alcanza con el codigo HTTP. Sin detalles (show-details=never): no expone componentes.
+# Requiere imagenes de snippet-service con Actuator: aplicar despues de ese deploy.
 resource "newrelic_synthetics_monitor" "ping" {
   status           = "ENABLED"
   name             = "snippet-searcher (${var.environment}) - ping"
   type             = "SIMPLE"
-  uri              = local.base_url
+  uri              = "${local.base_url}/api/actuator/health/readiness"
   period           = var.ping_period
   locations_public = var.locations
   verify_ssl       = true

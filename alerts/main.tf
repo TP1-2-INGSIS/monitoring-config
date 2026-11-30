@@ -453,7 +453,7 @@ resource "newrelic_nrql_alert_condition" "synthetics_failures" {
   name        = "Synthetics: chequeo fallido"
   type        = "static"
   enabled     = true
-  description = "Un monitor de Synthetics del ambiente fallo (el FACET indica cual: ping = el sitio no responde; crud = el flujo crear/leer/borrar snippet con Auth0 fallo). Accion: abrir Synthetics > monitor > resultado fallido (mensaje del assert y request id); si es ping, revisar nginx/VM/certificado; si es crud, revisar Auth0, snippet-service y sus dependencias (Language, Permissions, Assets)."
+  description = "Un monitor de Synthetics del ambiente fallo (el FACET indica cual: ping = la readiness de snippet-service por nginx no da 200 (sitio caido, TLS, proxy, o snippet-service sin su base o Redis); crud = el flujo crear/leer/borrar snippet con Auth0 fallo). Accion: abrir Synthetics > monitor > resultado fallido (mensaje del assert y request id); si es ping, revisar nginx/VM/certificado y snippet-service con su base y Redis (curl <base_url>/api/actuator/health/readiness); si es crud, revisar Auth0, snippet-service y sus dependencias (Language, Permissions, Assets)."
 
   nrql {
     query = <<-NRQL
