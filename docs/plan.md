@@ -157,7 +157,7 @@ Bajo, y sobre todo en infra (Dockerfile + compose), no en código:
   con la nueva página "Saturación".
 - Este PR agrega además: logs con contexto (MDC `requestId` como atributo de
   log), `service-levels/` (SLO de disponibilidad 99 % y latencia 95 %, 7 días) y
-  `synthetics/` (ping + flujo CRUD con Auth0 M2M).
+  `synthetics/` (ping a `/api/actuator/health/readiness` + flujo CRUD con Auth0 M2M).
 
 **Pendiente / sin verificar**
 - Aplicar todo en una cuenta real de New Relic (`alerts/`, `dashboards/`,

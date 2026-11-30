@@ -47,6 +47,13 @@ instrumentado **sin cambiar su código ni su `ENTRYPOINT`**:
    esa variable al arrancar y carga el agente automáticamente, sea cual sea el
    comando con el que se inicie el servicio.
 
+Además trae `curl` (instalado explícito, sin paquetes recomendados): los
+healthchecks de Docker Swarm de `snippet-searcher-infra` ejecutan
+`curl -fsS http://localhost:8080/actuator/health/liveness` dentro de cada
+servicio derivado. Los servicios lo toman cuando se reconstruyen sobre
+`:latest` (su próximo build), así que esta imagen se publica antes de activar
+esos healthchecks.
+
 La config que **varía por servicio o es secreta** se pasa por variable de
 entorno, que siempre gana sobre el `newrelic.yml`:
 
@@ -233,9 +240,17 @@ terraform apply -var 'environment=dev'
 
 | Resource | Qué hace |
 |----------|----------|
-| `newrelic_synthetics_monitor.ping` | monitor SIMPLE `snippet-searcher (<env>) - ping`: GET a `base_url` |
+| `newrelic_synthetics_monitor.ping` | monitor SIMPLE `snippet-searcher (<env>) - ping`: GET a `<base_url>/api/actuator/health/readiness` |
 | `newrelic_synthetics_secure_credential.auth0_client_id` / `.auth0_client_secret` | claves `SNIPPET_SEARCHER_<ENV>_AUTH0_CLIENT_ID` / `_SECRET` (el script las lee con `$secure`) |
 | `newrelic_synthetics_script_monitor.crud` | monitor SCRIPT_API (`NODE_API` 22.20.0) `snippet-searcher (<env>) - crud`, script en `synthetics/crud.js` |
+
+El ping consulta la readiness de `snippet-service` a través de nginx: falla si el
+sitio no responde (DNS, TLS, proxy) o si `snippet-service` no puede atender
+(su base o Redis caídos: Actuator responde 503). No mira la UI ni los servicios
+internos (la readiness no incluye dependencias HTTP, para no propagar fallas);
+eso lo cubre el CRUD. Requiere imágenes de `snippet-service` con Actuator
+(`/actuator/health/readiness`): aplicar este cambio después de desplegarlas en
+el ambiente, o el ping fallará y disparará la alerta 10.
 
 El script CRUD pide un token a `https://<auth0_domain>/oauth/token`
 (`client_credentials` + `audience`) y llama a la API como un cliente
