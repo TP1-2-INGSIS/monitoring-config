@@ -19,3 +19,6 @@ tasks_pending_threshold      = 100   # tasksPending sostenido 10 min
 host_cpu_threshold_pct       = 85    # 10 min
 host_memory_threshold_pct    = 90    # 10 min
 disk_threshold_pct           = 85    # 10 min
+
+# Healthcheck: segundos sin metricas de la JVM para dar un servicio por caido
+service_down_after_seconds   = 300

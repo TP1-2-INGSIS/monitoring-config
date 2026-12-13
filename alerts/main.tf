@@ -114,6 +114,12 @@ variable "disk_threshold_pct" {
   default     = 85
 }
 
+variable "service_down_after_seconds" {
+  description = "Segundos sin metricas de la JVM de un servicio para considerarlo caido (loss of signal). Un deploy que reinicia la JVM corta la senal 1-3 min; bajar de 300 puede alertar en cada deploy."
+  type        = number
+  default     = 300
+}
+
 #############################################################################
 # Policy
 #############################################################################
@@ -475,6 +481,47 @@ resource "newrelic_nrql_alert_condition" "synthetics_failures" {
   aggregation_method = "cadence"
   fill_option        = "static"
   fill_value         = 0
+}
+
+#############################################################################
+# Alerta 11 — Servicio caido (healthcheck por perdida de senal)
+# El agente Java manda Memory/Heap/Used cada minuto aunque no haya trafico.
+# Si una app del ambiente deja de mandarlo, el proceso no esta corriendo (o
+# no llega a New Relic). La dispara solo la perdida de senal: el umbral
+# critico (count < 0) nunca se cumple.
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "service_down" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Servicio caido (sin senal)"
+  type        = "static"
+  enabled     = true
+  description = "Un servicio del ambiente (el FACET indica cual) dejo de reportar metricas de la JVM: el proceso no esta corriendo o no llega a New Relic. Accion: en la VM correr 'docker stack services snippet-searcher' y 'docker service ps snippet-searcher_<servicio> --no-trunc' para ver si la tarea esta reiniciando (OOM, healthcheck fallido); revisar 'docker service logs snippet-searcher_<servicio>'. Si coincide con un deploy y la senal vuelve sola en unos minutos, es el reinicio esperado."
+
+  nrql {
+    query = <<-NRQL
+      SELECT count(newrelic.timeslice.value) FROM Metric
+      WHERE ${local.app_filter}
+        AND metricTimesliceName = 'Memory/Heap/Used'
+      FACET appName
+    NRQL
+  }
+
+  critical {
+    operator              = "below"
+    threshold             = 0
+    threshold_duration    = 300
+    threshold_occurrences = "all"
+  }
+
+  expiration_duration            = var.service_down_after_seconds
+  open_violation_on_expiration   = true
+  close_violations_on_expiration = false
+
+  aggregation_window = 60
+  aggregation_method = "event_flow"
+  aggregation_delay  = 120
 }
 
 #############################################################################

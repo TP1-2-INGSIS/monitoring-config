@@ -167,6 +167,7 @@ hosts, `monitorName LIKE 'snippet-searcher (<env>) -%'` para Synthetics).
 | 8 | Host: memoria alta | `SystemSample` (usada / total) | `host_memory_threshold_pct` = 90 en 10 min |
 | 9 | Host: disco alto | `StorageSample.diskUsedPercent` | `disk_threshold_pct` = 85 en 10 min |
 | 10 | Synthetics: chequeo fallido | `SyntheticCheck`, `result = 'FAILED'` | cualquier falla en 15 min |
+| 11 | Servicio caido (sin senal) | `Metric`, `Memory/Heap/Used` por `appName` | sin datos durante `service_down_after_seconds` = 300 |
 
 Cada condición lleva una `description` con la acción a seguir. Las condiciones
 5 y 6 usan el evento custom `RedisSaturation` (lo publica `snippet-service` cada
