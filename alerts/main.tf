@@ -120,6 +120,12 @@ variable "service_down_after_seconds" {
   default     = 300
 }
 
+variable "container_down_after_seconds" {
+  description = "Segundos sin ningun contenedor 'running' de un servicio del stack para considerarlo caido (loss of signal sobre ContainerSample). Cubre las bases, Redis, nginx y la UI, que no tienen agente de APM."
+  type        = number
+  default     = 300
+}
+
 #############################################################################
 # Policy
 #############################################################################
@@ -516,6 +522,50 @@ resource "newrelic_nrql_alert_condition" "service_down" {
   }
 
   expiration_duration            = var.service_down_after_seconds
+  open_violation_on_expiration   = true
+  close_violations_on_expiration = false
+
+  aggregation_window = 60
+  aggregation_method = "event_flow"
+  aggregation_delay  = 120
+}
+
+#############################################################################
+# Alerta 12 — Contenedor caido (ningun contenedor 'running' de un servicio)
+# El agente de infraestructura manda ContainerSample de cada contenedor cada
+# ~15 s, con el servicio de Swarm como label. Cuenta solo los 'running': el
+# agente sigue reportando los detenidos como 'dead', asi que sin ese filtro la
+# senal nunca se corta. Si un servicio se queda sin contenedores corriendo,
+# su fila deja de llegar y se abre el incidente por perdida de senal. No
+# depende del trafico y cubre lo que no tiene APM: bases, Redis, nginx, UI.
+#############################################################################
+
+resource "newrelic_nrql_alert_condition" "container_down" {
+  account_id  = var.account_id
+  policy_id   = newrelic_alert_policy.service.id
+  name        = "Contenedor caido (sin contenedores running)"
+  type        = "static"
+  enabled     = true
+  description = "Un servicio del stack (el FACET indica cual, p. ej. snippet-searcher_assets-db) no tiene ningun contenedor corriendo en la VM. Accion: en la VM 'docker service ps <servicio> --no-trunc' para ver por que se cayo (OOM, healthcheck, error al arrancar) y 'docker service logs <servicio>'; si se escalo a 0 a mano, 'docker service scale <servicio>=N'. Si es una base (assets-db, snippets-db, permissions-db) o Redis, los servicios que dependen de ella van a responder 5xx: revisar sus logs (downstream.failed / downstream.call status=5xx en snippet-service)."
+
+  nrql {
+    query = <<-NRQL
+      SELECT uniqueCount(containerId) FROM ContainerSample
+      WHERE ${local.host_filter}
+        AND state = 'running'
+        AND label.com.docker.swarm.service.name LIKE 'snippet-searcher_%'
+      FACET label.com.docker.swarm.service.name
+    NRQL
+  }
+
+  critical {
+    operator              = "below"
+    threshold             = 0
+    threshold_duration    = 300
+    threshold_occurrences = "all"
+  }
+
+  expiration_duration            = var.container_down_after_seconds
   open_violation_on_expiration   = true
   close_violations_on_expiration = false
 

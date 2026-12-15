@@ -22,3 +22,6 @@ disk_threshold_pct           = 85    # 10 min
 
 # Healthcheck: segundos sin metricas de la JVM para dar un servicio por caido
 service_down_after_seconds   = 300
+
+# Segundos sin contenedores 'running' de un servicio del stack (bases, Redis, nginx, UI incluidos)
+container_down_after_seconds = 300

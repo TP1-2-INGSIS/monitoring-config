@@ -168,6 +168,7 @@ hosts, `monitorName LIKE 'snippet-searcher (<env>) -%'` para Synthetics).
 | 9 | Host: disco alto | `StorageSample.diskUsedPercent` | `disk_threshold_pct` = 85 en 10 min |
 | 10 | Synthetics: chequeo fallido | `SyntheticCheck`, `result = 'FAILED'` | cualquier falla en 15 min |
 | 11 | Servicio caido (sin senal) | `Metric`, `Memory/Heap/Used` por `appName` | sin datos durante `service_down_after_seconds` = 300 |
+| 12 | Contenedor caido (sin contenedores running) | `ContainerSample`, `state = 'running'` por servicio de Swarm | sin datos durante `container_down_after_seconds` = 300 |
 
 Cada condición lleva una `description` con la acción a seguir. Las condiciones
 5 y 6 usan el evento custom `RedisSaturation` (lo publica `snippet-service` cada
